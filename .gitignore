@@ -1,0 +1,27 @@
+# Virtual Environment
+venv/
+.venv/
+env/
+
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+*.so
+.pytest_cache/
+
+# Databases
+*.db
+*.sqlite3
+*.db-wal
+*.db-shm
+
+# Environment & Secrets
+.env
+
+# Media temporary uploads
+media/audio/temp_*
+
+# IDEs
+.vscode/
+.idea/
