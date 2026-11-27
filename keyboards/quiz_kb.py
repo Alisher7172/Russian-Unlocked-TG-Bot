@@ -1,4 +1,4 @@
-from typing import List
+from typing import List, Optional
 from aiogram.types import InlineKeyboardMarkup, InlineKeyboardButton
 from database.models import Topic
 
@@ -20,8 +20,9 @@ def get_topics_keyboard(topics: List[Topic], category: str) -> InlineKeyboardMar
     return InlineKeyboardMarkup(inline_keyboard=buttons)
 
 
-def get_difficulty_keyboard(topic_id: int) -> InlineKeyboardMarkup:
+def get_difficulty_keyboard(topic_id: int, category: Optional[str] = None) -> InlineKeyboardMarkup:
     """Generates difficulty tier selection buttons."""
+    back_cb = f"nav:categories:{category}" if category else "nav:categories"
     return InlineKeyboardMarkup(
         inline_keyboard=[
             [
@@ -34,7 +35,7 @@ def get_difficulty_keyboard(topic_id: int) -> InlineKeyboardMarkup:
                 InlineKeyboardButton(text="🔴 Advanced (C1+)", callback_data=f"diff:{topic_id}:advanced")
             ],
             [
-                InlineKeyboardButton(text="🔙 Change Topic", callback_data="nav:categories")
+                InlineKeyboardButton(text="🔙 Change Topic", callback_data=back_cb)
             ]
         ]
     )

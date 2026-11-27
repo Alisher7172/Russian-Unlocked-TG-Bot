@@ -10,6 +10,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from config.settings import settings
 from database import crud
+from keyboards.main_menu import get_category_inline_keyboard
 from keyboards.quiz_kb import (
     get_topics_keyboard,
     get_difficulty_keyboard,
@@ -58,7 +59,33 @@ async def handle_category_callback(callback: CallbackQuery, session: AsyncSessio
     await initiate_category_topics(callback.message, session, state, category)
 
 
-async def initiate_category_topics(target_msg: Message, session: AsyncSession, state: FSMContext, category: str):
+@router.callback_query(F.data == "nav:categories")
+@router.callback_query(F.data.startswith("nav:categories:"))
+async def handle_back_to_topics(callback: CallbackQuery, session: AsyncSession, state: FSMContext):
+    await callback.answer()
+    parts = callback.data.split(":")
+    category = parts[2] if len(parts) > 2 else None
+    if not category:
+        data = await state.get_data()
+        category = data.get("category")
+
+    if category:
+        await initiate_category_topics(callback.message, session, state, category, edit=True)
+    else:
+        await state.clear()
+        await callback.message.edit_text(
+            "📚 <b>Select a Skill Category:</b>",
+            reply_markup=get_category_inline_keyboard()
+        )
+
+
+async def initiate_category_topics(
+    target_msg: Message,
+    session: AsyncSession,
+    state: FSMContext,
+    category: str,
+    edit: bool = False
+):
     await state.clear()
     topics = await crud.get_active_topics(session, category)
 
@@ -71,20 +98,27 @@ async def initiate_category_topics(target_msg: Message, session: AsyncSession, s
     cat_label = category_names.get(category, category.capitalize())
 
     if not topics:
-        await target_msg.answer(
+        text = (
             f"ℹ️ <b>{cat_label}</b>\n\n"
             f"No active topics are currently available for this section.\n"
-            f"Please check back soon or try another module!",
-            reply_markup=None
+            f"Please check back soon or try another module!"
         )
+        if edit:
+            await target_msg.edit_text(text, reply_markup=None)
+        else:
+            await target_msg.answer(text, reply_markup=None)
         return
 
     await state.update_data(category=category)
-    await target_msg.answer(
+    text = (
         f"<b>{cat_label} — Select a Topic:</b>\n"
-        f"Choose a specific skill or grammar area to practice:",
-        reply_markup=get_topics_keyboard(topics, category)
+        f"Choose a specific skill or grammar area to practice:"
     )
+    kb = get_topics_keyboard(topics, category)
+    if edit:
+        await target_msg.edit_text(text, reply_markup=kb)
+    else:
+        await target_msg.answer(text, reply_markup=kb)
 
 
 # ---------------------------------------------------------
@@ -106,7 +140,7 @@ async def handle_topic_selection(callback: CallbackQuery, session: AsyncSession,
     await callback.message.edit_text(
         f"📌 <b>Topic: {topic.name}</b>\n\n"
         f"Select your difficulty tier to begin:",
-        reply_markup=get_difficulty_keyboard(topic.id)
+        reply_markup=get_difficulty_keyboard(topic.id, category=topic.category)
     )
 
 
@@ -134,7 +168,7 @@ async def handle_difficulty_selection(callback: CallbackQuery, session: AsyncSes
             f"⚠️ <b>No Questions Found</b>\n"
             f"There are currently no {difficulty} questions available for <i>{topic.name if topic else 'this topic'}</i>.\n"
             f"Please select another difficulty or topic.",
-            reply_markup=get_difficulty_keyboard(topic_id)
+            reply_markup=get_difficulty_keyboard(topic_id, category=category)
         )
         return
 
