@@ -1,12 +1,14 @@
-from pydantic_settings import BaseSettings, SettingsConfigDict
+from typing import Annotated, Any, List
 from pydantic import Field, field_validator
-from typing import List
-import os
+from pydantic_settings import BaseSettings, NoDecode, SettingsConfigDict
 
 
 class Settings(BaseSettings):
     bot_token: str = Field(default="YOUR_BOT_TOKEN_HERE", description="Telegram Bot API Token")
-    admin_ids: List[int] = Field(default_factory=list, description="List of Telegram Admin User IDs")
+    admin_ids: Annotated[List[int], NoDecode] = Field(
+        default_factory=list,
+        description="List of Telegram Admin User IDs"
+    )
     database_url: str = Field(
         default="sqlite+aiosqlite:///russian_unlocked.db",
         description="Async SQLAlchemy database connection URL"
@@ -23,6 +25,22 @@ class Settings(BaseSettings):
         default=10,
         description="Maximum accepted size in MB for uploaded Excel files"
     )
+
+    @field_validator("admin_ids", mode="before")
+    @classmethod
+    def parse_admin_ids(cls, v: Any) -> List[int]:
+        if v is None or v == "":
+            return []
+        if isinstance(v, int):
+            return [v]
+        if isinstance(v, (list, tuple, set)):
+            return [int(x) for x in v]
+        if isinstance(v, str):
+            cleaned = v.strip().lstrip("[").rstrip("]")
+            if not cleaned:
+                return []
+            return [int(item.strip()) for item in cleaned.split(",") if item.strip()]
+        raise ValueError(f"Invalid ADMIN_IDS format: {v!r}")
 
     @field_validator("database_url", mode="before")
     @classmethod
