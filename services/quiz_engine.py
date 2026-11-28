@@ -8,24 +8,18 @@ from services.text_evaluator import evaluate_free_text_answer
 def format_question_message(
     question: Question,
     current_index: int,
-    total_count: int
+    total_count: int,
+    category_name: Optional[str] = None
 ) -> str:
     """
     Renders a question securely in HTML parse mode.
     Escapes all raw database content to prevent Telegram HTML injection.
     """
-    category_emojis = {
-        "speaking": "🗣️",
-        "writing": "✍️",
-        "reading": "📖",
-        "listening": "🎧"
-    }
-    emoji = category_emojis.get(question.category.lower(), "📝")
-    cat_title = question.category.capitalize()
+    cat_title = html.escape(category_name) if category_name else "General"
     diff_title = question.difficulty.capitalize()
 
     lines = [
-        f"<b>{emoji} {cat_title} Practice</b> | <i>{diff_title}</i>",
+        f"<b>📘 Grammar ({cat_title})</b> | <i>{diff_title}</i>",
         f"<b>Question {current_index + 1} of {total_count}</b>",
         "━━━━━━━━━━━━━━━━━━━━",
         f"<b>{html.escape(question.question_text)}</b>",

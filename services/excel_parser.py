@@ -1,13 +1,13 @@
 import io
 import logging
-from typing import Dict, Any, List, Tuple
+from typing import Dict, Any, List
 import openpyxl
 from sqlalchemy.ext.asyncio import AsyncSession
 from database.crud import insert_or_update_question
 
 logger = logging.getLogger(__name__)
 
-VALID_CATEGORIES = {"speaking", "writing", "reading", "listening"}
+LEGACY_SKILL_NAMES = {"speaking", "writing", "reading", "listening", "grammar"}
 VALID_DIFFICULTIES = {"beginner", "intermediate", "advanced"}
 MAX_ROWS_LIMIT = 5000
 MAGIC_XLSX_HEADER = b"PK\x03\x04"
@@ -32,14 +32,14 @@ async def parse_and_import_excel(
     max_mb: int = 10
 ) -> Dict[str, Any]:
     """
-    Safely parses an Excel file using openpyxl in read-only mode and imports questions.
+    Safely parses an Excel file using openpyxl in read-only mode and imports Grammar questions.
+    Accepts thematic categories (e.g. Food, Person, General Questions) in `category` or `topic`.
     Returns summary statistics: added, updated, skipped, errors.
     """
     validate_excel_file_bytes(file_bytes, max_mb=max_mb)
 
     file_stream = io.BytesIO(file_bytes)
     try:
-        # read_only=True ensures low memory footprint
         wb = openpyxl.load_workbook(file_stream, read_only=True, data_only=True)
     except Exception as e:
         raise ExcelParsingError(f"Failed to open workbook: {str(e)}")
@@ -57,18 +57,18 @@ async def parse_and_import_excel(
     if not header_row:
         raise ExcelParsingError("No header row found.")
 
-    # Map headers to indices
-    header_map = {}
+    header_map: Dict[str, int] = {}
     for idx, cell in enumerate(header_row):
         if cell is not None:
             clean_hdr = str(cell).strip().lower().replace(" ", "_")
             header_map[clean_hdr] = idx
 
-    # Validate required headers
-    # Accept both 'correct_option' and 'correct_answer'
     correct_col_name = "correct_option" if "correct_option" in header_map else "correct_answer"
-    required = ["category", "topic", "difficulty", "question_text", correct_col_name]
+    has_category_or_topic = ("category" in header_map) or ("topic" in header_map)
+    required = ["difficulty", "question_text", correct_col_name]
     missing = [col for col in required if col not in header_map]
+    if not has_category_or_topic:
+        missing.insert(0, "category (or topic)")
     if missing:
         raise ExcelParsingError(f"Missing required columns: {', '.join(missing)}")
 
@@ -84,7 +84,6 @@ async def parse_and_import_excel(
             errors.append(f"Reached safety row limit ({MAX_ROWS_LIMIT}). Remaining rows skipped.")
             break
 
-        # Check if entire row is empty
         if not any(row):
             continue
 
@@ -95,20 +94,28 @@ async def parse_and_import_excel(
                     return str(row[idx]).strip()
                 return default
 
-            category = get_val("category").lower()
-            topic = get_val("topic")
+            raw_category = get_val("category")
+            raw_topic = get_val("topic")
             difficulty = get_val("difficulty").lower()
             question_text = get_val("question_text")
             correct_val = get_val(correct_col_name)
 
-            if not category or not topic or not question_text or not correct_val:
+            # Resolve thematic Grammar category name:
+            # Prefer `category` when it's a thematic name (e.g. Food, Person, General Questions);
+            # fall back to `topic` when `category` is a legacy skill label or omitted.
+            if raw_category and raw_category.lower() not in LEGACY_SKILL_NAMES:
+                topic_name = raw_category
+            elif raw_topic:
+                topic_name = raw_topic
+            else:
+                topic_name = "General Questions"
+
+            if not question_text or not correct_val:
                 skipped_count += 1
                 continue
 
-            if category not in VALID_CATEGORIES:
-                errors.append(f"Row {row_number}: Invalid category '{category}'. Must be one of {VALID_CATEGORIES}.")
-                skipped_count += 1
-                continue
+            if len(topic_name) > 128:
+                topic_name = topic_name[:128]
 
             if difficulty not in VALID_DIFFICULTIES:
                 difficulty = "beginner"
@@ -120,25 +127,17 @@ async def parse_and_import_excel(
             explanation = get_val("explanation") or None
             media_ref = get_val("media_ref") or None
 
-            # Infer question type
             raw_q_type = get_val("question_type").lower()
             if raw_q_type in {"mcq", "text_input", "voice_input", "audio_mcq"}:
                 question_type = raw_q_type
+            elif option_a:
+                question_type = "audio_mcq" if media_ref else "mcq"
             else:
-                if category == "writing" and not option_a:
-                    question_type = "text_input"
-                elif category == "speaking" and not option_a:
-                    question_type = "voice_input"
-                elif category == "listening" and option_a:
-                    question_type = "audio_mcq"
-                else:
-                    question_type = "mcq"
+                question_type = "text_input"
 
-            # Insert or update
             _, is_new = await insert_or_update_question(
                 session=session,
-                category=category,
-                topic_name=topic,
+                topic_name=topic_name,
                 difficulty=difficulty,
                 question_type=question_type,
                 question_text=question_text,

@@ -24,38 +24,45 @@ class User(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime, default=utc_now)
     last_active_at: Mapped[datetime] = mapped_column(DateTime, default=utc_now, onupdate=utc_now)
 
-    quiz_results: Mapped[List["QuizResult"]] = relationship("QuizResult", back_populates="user", cascade="all, delete-orphan")
+    quiz_results: Mapped[List["QuizResult"]] = relationship(
+        "QuizResult", back_populates="user", cascade="all, delete-orphan"
+    )
+    solved_questions: Mapped[List["UserSolvedQuestion"]] = relationship(
+        "UserSolvedQuestion", back_populates="user", cascade="all, delete-orphan"
+    )
 
     def __repr__(self) -> str:
         return f"<User {self.telegram_id} ({self.username})>"
 
 
 class Topic(Base):
+    """Represents a thematic Grammar category (e.g. Food, Person, General Questions)."""
     __tablename__ = "topics"
-    __table_args__ = (
-        UniqueConstraint("category", "name", name="uq_topic_category_name"),
-    )
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
-    category: Mapped[str] = mapped_column(String(32), index=True)
-    name: Mapped[str] = mapped_column(String(128), index=True)
+    name: Mapped[str] = mapped_column(String(128), unique=True, index=True)
     is_active: Mapped[bool] = mapped_column(Boolean, default=True)
 
-    questions: Mapped[List["Question"]] = relationship("Question", back_populates="topic", cascade="all, delete-orphan")
-    quiz_results: Mapped[List["QuizResult"]] = relationship("QuizResult", back_populates="topic")
+    questions: Mapped[List["Question"]] = relationship(
+        "Question", back_populates="topic", cascade="all, delete-orphan"
+    )
+    quiz_results: Mapped[List["QuizResult"]] = relationship(
+        "QuizResult", back_populates="topic"
+    )
 
     def __repr__(self) -> str:
-        return f"<Topic {self.category}:{self.name}>"
+        return f"<Topic {self.name}>"
 
 
 class Question(Base):
     __tablename__ = "questions"
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
-    topic_id: Mapped[int] = mapped_column(Integer, ForeignKey("topics.id", ondelete="CASCADE"), index=True)
-    category: Mapped[str] = mapped_column(String(32), index=True)
+    topic_id: Mapped[int] = mapped_column(
+        Integer, ForeignKey("topics.id", ondelete="CASCADE"), index=True
+    )
     difficulty: Mapped[str] = mapped_column(String(32), index=True)
-    question_type: Mapped[str] = mapped_column(String(32), default="mcq", index=True)  # mcq, text_input, voice_input, audio_mcq
+    question_type: Mapped[str] = mapped_column(String(32), default="mcq", index=True)
     question_text: Mapped[str] = mapped_column(Text)
     media_ref: Mapped[Optional[str]] = mapped_column(String(512), nullable=True)
     option_a: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
@@ -68,18 +75,45 @@ class Question(Base):
 
     topic: Mapped["Topic"] = relationship("Topic", back_populates="questions")
     answers: Mapped[List["UserAnswer"]] = relationship("UserAnswer", back_populates="question")
+    solved_by: Mapped[List["UserSolvedQuestion"]] = relationship(
+        "UserSolvedQuestion", back_populates="question", cascade="all, delete-orphan"
+    )
 
     def __repr__(self) -> str:
-        return f"<Question {self.id} [{self.category}/{self.difficulty}]>"
+        return f"<Question {self.id} [{self.difficulty}]>"
+
+
+class UserSolvedQuestion(Base):
+    """Tracks questions that a user has solved / marked as done."""
+    __tablename__ = "user_solved_questions"
+    __table_args__ = (
+        UniqueConstraint("user_id", "question_id", name="uq_user_solved_question"),
+    )
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    user_id: Mapped[int] = mapped_column(
+        BigInteger, ForeignKey("users.telegram_id", ondelete="CASCADE"), index=True
+    )
+    question_id: Mapped[int] = mapped_column(
+        Integer, ForeignKey("questions.id", ondelete="CASCADE"), index=True
+    )
+    solved_at: Mapped[datetime] = mapped_column(DateTime, default=utc_now)
+
+    user: Mapped["User"] = relationship("User", back_populates="solved_questions")
+    question: Mapped["Question"] = relationship("Question", back_populates="solved_by")
 
 
 class QuizResult(Base):
     __tablename__ = "quiz_results"
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
-    user_id: Mapped[int] = mapped_column(BigInteger, ForeignKey("users.telegram_id", ondelete="CASCADE"), index=True)
-    topic_id: Mapped[Optional[int]] = mapped_column(Integer, ForeignKey("topics.id", ondelete="SET NULL"), nullable=True, index=True)
-    category: Mapped[str] = mapped_column(String(32))
+    user_id: Mapped[int] = mapped_column(
+        BigInteger, ForeignKey("users.telegram_id", ondelete="CASCADE"), index=True
+    )
+    topic_id: Mapped[Optional[int]] = mapped_column(
+        Integer, ForeignKey("topics.id", ondelete="SET NULL"), nullable=True, index=True
+    )
+    category: Mapped[str] = mapped_column(String(128))
     difficulty: Mapped[str] = mapped_column(String(32))
     total_questions: Mapped[int] = mapped_column(Integer)
     correct_answers: Mapped[int] = mapped_column(Integer)
@@ -89,15 +123,21 @@ class QuizResult(Base):
 
     user: Mapped["User"] = relationship("User", back_populates="quiz_results")
     topic: Mapped[Optional["Topic"]] = relationship("Topic", back_populates="quiz_results")
-    user_answers: Mapped[List["UserAnswer"]] = relationship("UserAnswer", back_populates="quiz_result", cascade="all, delete-orphan")
+    user_answers: Mapped[List["UserAnswer"]] = relationship(
+        "UserAnswer", back_populates="quiz_result", cascade="all, delete-orphan"
+    )
 
 
 class UserAnswer(Base):
     __tablename__ = "user_answers"
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
-    quiz_result_id: Mapped[int] = mapped_column(Integer, ForeignKey("quiz_results.id", ondelete="CASCADE"), index=True)
-    question_id: Mapped[Optional[int]] = mapped_column(Integer, ForeignKey("questions.id", ondelete="SET NULL"), nullable=True)
+    quiz_result_id: Mapped[int] = mapped_column(
+        Integer, ForeignKey("quiz_results.id", ondelete="CASCADE"), index=True
+    )
+    question_id: Mapped[Optional[int]] = mapped_column(
+        Integer, ForeignKey("questions.id", ondelete="SET NULL"), nullable=True
+    )
     user_submitted_answer: Mapped[str] = mapped_column(Text)
     is_correct: Mapped[bool] = mapped_column(Boolean)
     answered_at: Mapped[datetime] = mapped_column(DateTime, default=utc_now)

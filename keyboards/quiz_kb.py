@@ -1,41 +1,122 @@
-from typing import List, Optional
+from typing import List, Dict, Any, Optional
 from aiogram.types import InlineKeyboardMarkup, InlineKeyboardButton
-from database.models import Topic
 
 
-def get_topics_keyboard(topics: List[Topic], category: str) -> InlineKeyboardMarkup:
-    """Generates inline buttons for active topics in a category."""
+def get_grammar_menu_keyboard() -> InlineKeyboardMarkup:
+    """Level selection keyboard for the Grammar section + Available Questions button."""
+    return InlineKeyboardMarkup(
+        inline_keyboard=[
+            [
+                InlineKeyboardButton(text="🟢 Beginner (A1-A2)", callback_data="glevel:beginner")
+            ],
+            [
+                InlineKeyboardButton(text="🟡 Intermediate (B1-B2)", callback_data="glevel:intermediate")
+            ],
+            [
+                InlineKeyboardButton(text="🔴 Advanced (C1+)", callback_data="glevel:advanced")
+            ],
+            [
+                InlineKeyboardButton(text="🌐 All Levels", callback_data="glevel:all")
+            ],
+            [
+                InlineKeyboardButton(text="📊 Available Questions", callback_data="grammar:available")
+            ],
+            [
+                InlineKeyboardButton(text="🏠 Main Menu", callback_data="nav:main_menu")
+            ]
+        ]
+    )
+
+
+def get_grammar_categories_keyboard(
+    categories: List[Dict[str, Any]],
+    difficulty: str
+) -> InlineKeyboardMarkup:
+    """Generates category buttons with unsolved/total counts plus a Mix All option."""
     buttons = []
-    for topic in topics:
+    total_unsolved = 0
+    total_all = 0
+
+    for cat in categories:
+        unsolved = cat["unsolved"]
+        total = cat["total"]
+        total_unsolved += unsolved
+        total_all += total
         buttons.append([
             InlineKeyboardButton(
-                text=f"📌 {topic.name}",
-                callback_data=f"topic:{topic.id}"
+                text=f"📌 {cat['name']} ({unsolved} new / {total} total)",
+                callback_data=f"gcat:{difficulty}:{cat['id']}"
             )
         ])
-    # Cancel / Back button
+
+    if total_all > 0:
+        buttons.append([
+            InlineKeyboardButton(
+                text=f"🎲 Mix All Categories ({total_unsolved} new / {total_all} total)",
+                callback_data=f"gcat:{difficulty}:mix"
+            )
+        ])
+
     buttons.append([
-        InlineKeyboardButton(text="🔙 Back to Main Menu", callback_data="nav:main_menu")
+        InlineKeyboardButton(text="📊 Available Questions", callback_data="grammar:available")
+    ])
+    buttons.append([
+        InlineKeyboardButton(text="🔙 Change Level", callback_data="grammar:menu")
     ])
     return InlineKeyboardMarkup(inline_keyboard=buttons)
 
 
-def get_difficulty_keyboard(topic_id: int, category: Optional[str] = None) -> InlineKeyboardMarkup:
-    """Generates difficulty tier selection buttons."""
-    back_cb = f"nav:categories:{category}" if category else "nav:categories"
+def get_question_count_keyboard(
+    difficulty: str,
+    topic_key: str,
+    max_available: int
+) -> InlineKeyboardMarkup:
+    """Allows the student to pick the number of questions for their quiz."""
+    preset_counts = [5, 10, 15, 20]
+    row_buttons = []
+    for n in preset_counts:
+        if n < max_available:
+            row_buttons.append(
+                InlineKeyboardButton(
+                    text=f"📝 {n}",
+                    callback_data=f"gcount:{difficulty}:{topic_key}:{n}:0"
+                )
+            )
+
+    rows = []
+    if row_buttons:
+        rows.append(row_buttons)
+
+    rows.append([
+        InlineKeyboardButton(
+            text=f"🔥 All Available ({max_available})",
+            callback_data=f"gcount:{difficulty}:{topic_key}:{max_available}:0"
+        )
+    ])
+    rows.append([
+        InlineKeyboardButton(text="🔙 Change Category", callback_data=f"glevel:{difficulty}")
+    ])
+    return InlineKeyboardMarkup(inline_keyboard=rows)
+
+
+def get_all_solved_keyboard(difficulty: str, topic_key: str) -> InlineKeyboardMarkup:
+    """Shown when all questions in the selected level/category are already solved."""
     return InlineKeyboardMarkup(
         inline_keyboard=[
             [
-                InlineKeyboardButton(text="🟢 Beginner (A1-A2)", callback_data=f"diff:{topic_id}:beginner")
+                InlineKeyboardButton(
+                    text="🔄 Practice Solved Questions Again",
+                    callback_data=f"gretry:{difficulty}:{topic_key}"
+                )
             ],
             [
-                InlineKeyboardButton(text="🟡 Intermediate (B1-B2)", callback_data=f"diff:{topic_id}:intermediate")
+                InlineKeyboardButton(
+                    text="♻️ Reset Solved Progress",
+                    callback_data=f"greset:{difficulty}:{topic_key}"
+                )
             ],
             [
-                InlineKeyboardButton(text="🔴 Advanced (C1+)", callback_data=f"diff:{topic_id}:advanced")
-            ],
-            [
-                InlineKeyboardButton(text="🔙 Change Topic", callback_data=back_cb)
+                InlineKeyboardButton(text="🔙 Change Category", callback_data=f"glevel:{difficulty}")
             ]
         ]
     )
@@ -60,32 +141,38 @@ def get_mcq_answer_keyboard(question_id: int) -> InlineKeyboardMarkup:
     )
 
 
-def get_next_question_keyboard(is_last: bool = False) -> InlineKeyboardMarkup:
-    """Button to continue to next question after reviewing explanation."""
+def get_next_question_keyboard(
+    question_id: int,
+    is_last: bool = False,
+    is_marked_done: bool = False
+) -> InlineKeyboardMarkup:
+    """Button to continue to next question, plus optional manual 'Mark as Done' button."""
     label = "🏁 View Results" if is_last else "➡️ Next Question"
-    return InlineKeyboardMarkup(
-        inline_keyboard=[
-            [
-                InlineKeyboardButton(text=label, callback_data="quiz:next")
-            ]
-        ]
-    )
+    rows = [[InlineKeyboardButton(text=label, callback_data="quiz:next")]]
+    if not is_marked_done:
+        rows.append([
+            InlineKeyboardButton(
+                text="✅ Mark as Done",
+                callback_data=f"quiz:mark_done:{question_id}"
+            )
+        ])
+    return InlineKeyboardMarkup(inline_keyboard=rows)
 
 
-def get_post_quiz_keyboard(category: str, topic_id: int, difficulty: str) -> InlineKeyboardMarkup:
+def get_post_quiz_keyboard(difficulty: str, topic_key: str) -> InlineKeyboardMarkup:
     """Action buttons displayed after quiz completion."""
     return InlineKeyboardMarkup(
         inline_keyboard=[
             [
                 InlineKeyboardButton(
-                    text="🔄 Try Again (New Questions)",
-                    callback_data=f"diff:{topic_id}:{difficulty}"
+                    text="🔄 New Quiz (Same Category)",
+                    callback_data=f"gcat:{difficulty}:{topic_key}"
                 )
             ],
             [
                 InlineKeyboardButton(
-                    text="📑 Choose Another Topic",
-                    callback_data=f"cat:{category}"
+                    text="📑 Change Category",
+                    callback_data=f"glevel:{difficulty}"
                 )
             ],
             [

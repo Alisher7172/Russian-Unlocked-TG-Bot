@@ -1,8 +1,11 @@
 from datetime import datetime, timezone
 from typing import List, Optional, Tuple, Dict, Any
-from sqlalchemy import select, func, and_, desc
+from sqlalchemy import select, func, and_, desc, delete
 from sqlalchemy.ext.asyncio import AsyncSession
-from database.models import User, Topic, Question, QuizResult, UserAnswer
+from sqlalchemy.orm import selectinload
+from database.models import (
+    User, Topic, Question, QuizResult, UserAnswer, UserSolvedQuestion
+)
 
 
 async def get_or_create_user(
@@ -27,7 +30,6 @@ async def get_or_create_user(
         await session.commit()
         await session.refresh(user)
     else:
-        # Update metadata and activity
         changed = False
         if username and user.username != username:
             user.username = username
@@ -42,12 +44,14 @@ async def get_or_create_user(
     return user
 
 
-async def get_active_topics(session: AsyncSession, category: str) -> List[Topic]:
-    stmt = (
-        select(Topic)
-        .where(and_(Topic.category == category.lower(), Topic.is_active == True))
-        .order_by(Topic.name)
-    )
+async def get_all_user_ids(session: AsyncSession) -> List[int]:
+    stmt = select(User.telegram_id)
+    result = await session.execute(stmt)
+    return list(result.scalars().all())
+
+
+async def get_active_topics(session: AsyncSession) -> List[Topic]:
+    stmt = select(Topic).where(Topic.is_active == True).order_by(Topic.name)
     result = await session.execute(stmt)
     return list(result.scalars().all())
 
@@ -58,42 +62,229 @@ async def get_topic_by_id(session: AsyncSession, topic_id: int) -> Optional[Topi
     return result.scalar_one_or_none()
 
 
-async def get_or_create_topic(session: AsyncSession, category: str, name: str) -> Topic:
-    clean_cat = category.strip().lower()
+async def get_or_create_topic(session: AsyncSession, name: str) -> Topic:
     clean_name = name.strip()
-    stmt = select(Topic).where(
-        and_(Topic.category == clean_cat, Topic.name == clean_name)
-    )
+    stmt = select(Topic).where(func.lower(Topic.name) == clean_name.lower())
     result = await session.execute(stmt)
     topic = result.scalar_one_or_none()
     if not topic:
-        topic = Topic(category=clean_cat, name=clean_name, is_active=True)
+        topic = Topic(name=clean_name, is_active=True)
         session.add(topic)
         await session.flush()
     return topic
 
 
+async def get_categories_with_counts(
+    session: AsyncSession,
+    user_id: int,
+    difficulty: Optional[str] = None
+) -> List[Dict[str, Any]]:
+    """
+    Returns active Grammar categories with total and unsolved question counts
+    for the given difficulty (or all difficulties if None/'all').
+    """
+    topics = await get_active_topics(session)
+    if not topics:
+        return []
+
+    solved_subq = select(UserSolvedQuestion.question_id).where(
+        UserSolvedQuestion.user_id == user_id
+    )
+
+    items: List[Dict[str, Any]] = []
+    for topic in topics:
+        filters = [Question.topic_id == topic.id]
+        if difficulty and difficulty.lower() != "all":
+            filters.append(Question.difficulty == difficulty.lower())
+
+        total_stmt = select(func.count(Question.id)).where(and_(*filters))
+        total_cnt = (await session.execute(total_stmt)).scalar() or 0
+        if total_cnt == 0:
+            continue
+
+        unsolved_stmt = select(func.count(Question.id)).where(
+            and_(*filters, Question.id.notin_(solved_subq))
+        )
+        unsolved_cnt = (await session.execute(unsolved_stmt)).scalar() or 0
+
+        items.append({
+            "id": topic.id,
+            "name": topic.name,
+            "total": total_cnt,
+            "unsolved": unsolved_cnt
+        })
+
+    return items
+
+
+async def get_available_questions_summary(
+    session: AsyncSession,
+    user_id: Optional[int] = None
+) -> Dict[str, Any]:
+    """
+    Returns a breakdown of available questions by category and difficulty,
+    optionally including unsolved counts for a user.
+    """
+    topics = await get_active_topics(session)
+    solved_ids: set[int] = set()
+    if user_id is not None:
+        s_res = await session.execute(
+            select(UserSolvedQuestion.question_id).where(UserSolvedQuestion.user_id == user_id)
+        )
+        solved_ids = set(s_res.scalars().all())
+
+    q_res = await session.execute(
+        select(Question.id, Question.topic_id, Question.difficulty)
+    )
+    rows = q_res.all()
+
+    topic_map = {t.id: t.name for t in topics}
+    by_category: Dict[str, Dict[str, Any]] = {}
+    by_difficulty: Dict[str, int] = {"beginner": 0, "intermediate": 0, "advanced": 0}
+    total_all = 0
+    unsolved_all = 0
+
+    for q_id, t_id, diff in rows:
+        if t_id not in topic_map:
+            continue
+        t_name = topic_map[t_id]
+        if t_name not in by_category:
+            by_category[t_name] = {
+                "total": 0,
+                "unsolved": 0,
+                "beginner": 0,
+                "intermediate": 0,
+                "advanced": 0
+            }
+        is_unsolved = q_id not in solved_ids
+        by_category[t_name]["total"] += 1
+        if is_unsolved:
+            by_category[t_name]["unsolved"] += 1
+            unsolved_all += 1
+        if diff in by_category[t_name]:
+            by_category[t_name][diff] += 1
+        if diff in by_difficulty:
+            by_difficulty[diff] += 1
+        total_all += 1
+
+    return {
+        "total": total_all,
+        "unsolved": unsolved_all,
+        "by_category": by_category,
+        "by_difficulty": by_difficulty
+    }
+
+
 async def get_questions_for_quiz(
     session: AsyncSession,
-    category: str,
-    topic_id: int,
+    user_id: int,
     difficulty: str,
-    limit: int = 5
+    topic_id: Optional[int] = None,
+    limit: int = 5,
+    exclude_solved: bool = True
 ) -> List[Question]:
+    """
+    Fetches random questions for a Grammar quiz.
+    If topic_id is None, mixes questions across all active categories.
+    If exclude_solved is True, skips questions already solved by user_id.
+    """
+    filters = []
+    if difficulty and difficulty.lower() != "all":
+        filters.append(Question.difficulty == difficulty.lower())
+
+    if topic_id is not None:
+        filters.append(Question.topic_id == topic_id)
+    else:
+        active_subq = select(Topic.id).where(Topic.is_active == True)
+        filters.append(Question.topic_id.in_(active_subq))
+
+    if exclude_solved:
+        solved_subq = select(UserSolvedQuestion.question_id).where(
+            UserSolvedQuestion.user_id == user_id
+        )
+        filters.append(Question.id.notin_(solved_subq))
+
     stmt = (
         select(Question)
-        .where(
-            and_(
-                Question.category == category.lower(),
-                Question.topic_id == topic_id,
-                Question.difficulty == difficulty.lower()
-            )
-        )
+        .options(selectinload(Question.topic))
+        .where(and_(*filters) if filters else True)
         .order_by(func.random())
         .limit(limit)
     )
     result = await session.execute(stmt)
     return list(result.scalars().all())
+
+
+async def mark_question_solved(
+    session: AsyncSession,
+    user_id: int,
+    question_id: int
+) -> bool:
+    """Marks a question as solved for the user. Returns True if newly marked."""
+    stmt = select(UserSolvedQuestion).where(
+        and_(
+            UserSolvedQuestion.user_id == user_id,
+            UserSolvedQuestion.question_id == question_id
+        )
+    )
+    existing = (await session.execute(stmt)).scalar_one_or_none()
+    if existing:
+        return False
+
+    record = UserSolvedQuestion(
+        user_id=user_id,
+        question_id=question_id,
+        solved_at=datetime.now(timezone.utc)
+    )
+    session.add(record)
+    await session.flush()
+    return True
+
+
+async def get_user_grammar_progress(session: AsyncSession, user_id: int) -> Dict[str, Dict[str, int]]:
+    """Returns solved/total question counts per difficulty level for a user."""
+    solved_subq = select(UserSolvedQuestion.question_id).where(
+        UserSolvedQuestion.user_id == user_id
+    )
+    progress: Dict[str, Dict[str, int]] = {}
+    for diff in ("beginner", "intermediate", "advanced"):
+        total = (await session.execute(
+            select(func.count(Question.id)).where(Question.difficulty == diff)
+        )).scalar() or 0
+        solved = (await session.execute(
+            select(func.count(Question.id)).where(
+                and_(Question.difficulty == diff, Question.id.in_(solved_subq))
+            )
+        )).scalar() or 0
+        progress[diff] = {"solved": solved, "total": total}
+    return progress
+
+
+async def reset_user_solved_questions(
+    session: AsyncSession,
+    user_id: int,
+    difficulty: Optional[str] = None,
+    topic_id: Optional[int] = None
+) -> int:
+    """Clears solved-question markers for the user (optionally filtered by difficulty/topic)."""
+    if difficulty is None and topic_id is None:
+        stmt = delete(UserSolvedQuestion).where(UserSolvedQuestion.user_id == user_id)
+    else:
+        q_filters = []
+        if difficulty and difficulty.lower() != "all":
+            q_filters.append(Question.difficulty == difficulty.lower())
+        if topic_id is not None:
+            q_filters.append(Question.topic_id == topic_id)
+        q_subq = select(Question.id).where(and_(*q_filters))
+        stmt = delete(UserSolvedQuestion).where(
+            and_(
+                UserSolvedQuestion.user_id == user_id,
+                UserSolvedQuestion.question_id.in_(q_subq)
+            )
+        )
+    res = await session.execute(stmt)
+    await session.commit()
+    return res.rowcount or 0
 
 
 async def get_question_by_id(session: AsyncSession, question_id: int) -> Optional[Question]:
@@ -145,11 +336,9 @@ async def save_quiz_result(
 
 
 async def get_user_statistics(session: AsyncSession, user_id: int) -> Dict[str, Any]:
-    # Total quizzes completed
     count_stmt = select(func.count(QuizResult.id)).where(QuizResult.user_id == user_id)
     total_quizzes = (await session.execute(count_stmt)).scalar() or 0
 
-    # Total questions and correct answers
     sum_stmt = select(
         func.sum(QuizResult.total_questions),
         func.sum(QuizResult.correct_answers)
@@ -159,7 +348,6 @@ async def get_user_statistics(session: AsyncSession, user_id: int) -> Dict[str, 
     total_correct = sum_res[1] if sum_res and sum_res[1] else 0
     accuracy = (total_correct / total_q * 100.0) if total_q > 0 else 0.0
 
-    # Breakdown by category
     cat_stmt = (
         select(
             QuizResult.category,
@@ -175,7 +363,6 @@ async def get_user_statistics(session: AsyncSession, user_id: int) -> Dict[str, 
         for row in cat_res
     }
 
-    # Recent quizzes
     recent_stmt = (
         select(QuizResult)
         .where(QuizResult.user_id == user_id)
@@ -183,6 +370,7 @@ async def get_user_statistics(session: AsyncSession, user_id: int) -> Dict[str, 
         .limit(5)
     )
     recent_res = (await session.execute(recent_stmt)).scalars().all()
+    grammar_progress = await get_user_grammar_progress(session, user_id)
 
     return {
         "total_quizzes": total_quizzes,
@@ -190,6 +378,7 @@ async def get_user_statistics(session: AsyncSession, user_id: int) -> Dict[str, 
         "total_correct": total_correct,
         "accuracy": round(accuracy, 1),
         "categories": categories_breakdown,
+        "grammar_progress": grammar_progress,
         "recent": list(recent_res)
     }
 
@@ -202,7 +391,10 @@ async def get_admin_overview_stats(session: AsyncSession) -> Dict[str, Any]:
 
     cat_counts = (
         await session.execute(
-            select(Question.category, func.count(Question.id)).group_by(Question.category)
+            select(Topic.name, func.count(Question.id))
+            .join(Question, Question.topic_id == Topic.id)
+            .group_by(Topic.name)
+            .order_by(Topic.name)
         )
     ).all()
     breakdown = {row[0]: row[1] for row in cat_counts}
@@ -218,7 +410,6 @@ async def get_admin_overview_stats(session: AsyncSession) -> Dict[str, Any]:
 
 async def insert_or_update_question(
     session: AsyncSession,
-    category: str,
     topic_name: str,
     difficulty: str,
     question_type: str,
@@ -231,20 +422,17 @@ async def insert_or_update_question(
     explanation: Optional[str] = None,
     media_ref: Optional[str] = None
 ) -> Tuple[Question, bool]:
-    topic = await get_or_create_topic(session, category, topic_name)
+    topic = await get_or_create_topic(session, topic_name)
 
-    # Check deduplication: same category, topic_id, and question_text
     stmt = select(Question).where(
         and_(
             Question.topic_id == topic.id,
-            Question.category == category.lower(),
             Question.question_text == question_text.strip()
         )
     )
     existing = (await session.execute(stmt)).scalar_one_or_none()
 
     if existing:
-        # Update existing
         existing.difficulty = difficulty.lower()
         existing.question_type = question_type.lower()
         existing.option_a = option_a
@@ -256,10 +444,8 @@ async def insert_or_update_question(
         existing.media_ref = media_ref
         return existing, False
     else:
-        # Create new
         new_q = Question(
             topic_id=topic.id,
-            category=category.lower(),
             difficulty=difficulty.lower(),
             question_type=question_type.lower(),
             question_text=question_text.strip(),

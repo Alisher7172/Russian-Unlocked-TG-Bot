@@ -1,86 +1,83 @@
 import os
 import openpyxl
 
-os.makedirs('sample_data', exist_ok=True)
-os.makedirs('media/audio', exist_ok=True)
+os.makedirs("sample_data", exist_ok=True)
 
 wb = openpyxl.Workbook()
 ws = wb.active
-ws.title = 'Questions'
+ws.title = "GrammarQuestions"
 
 headers = [
-    'category', 'topic', 'difficulty', 'question_type', 'question_text',
-    'option_a', 'option_b', 'option_c', 'option_d', 'correct_option', 'explanation', 'media_ref'
+    "category", "difficulty", "question_type", "question_text",
+    "option_a", "option_b", "option_c", "option_d", "correct_option", "explanation"
 ]
 ws.append(headers)
 
 sample_rows = [
-    # Reading
+    # Food
     [
-        'reading', 'Cases - Prepositional', 'beginner', 'mcq',
-        'Where do you live? — Я живу в _____ (Москва).',
-        'Москве', 'Москву', 'Москвой', 'Москвы', 'A',
-        'Location with «в» takes Prepositional case: Москва -> в Москве.', ''
+        "Food", "beginner", "mcq",
+        "Я люблю пить горячий _____ (кофе).",
+        "кофе", "чай", "молоко", "вода", "A",
+        "«Кофе» is masculine in Russian: горячий кофе."
     ],
     [
-        'reading', 'Cases - Prepositional', 'beginner', 'mcq',
-        'Книга лежит на _____ (стол).',
-        'стола', 'столу', 'столе', 'столом', 'C',
-        'Location on a surface with «на» takes Prepositional: стол -> на столе.', ''
+        "Food", "beginner", "mcq",
+        "На столе лежит свежий _____ (хлеб).",
+        "хлеба", "хлебу", "хлеб", "хлебом", "C",
+        "Nominative singular subject: свежий хлеб."
     ],
     [
-        'reading', 'Verb Conjugation', 'beginner', 'mcq',
-        'Они _____ (читать) интересную книгу.',
-        'читает', 'читаем', 'читают', 'читаете', 'C',
-        '3rd person plural for читать is они читают.', ''
-    ],
-    [
-        'reading', 'Verb Conjugation', 'intermediate', 'mcq',
-        'Мы часто _____ (видеться) с друзьями по выходным.',
-        'видимся', 'видятся', 'видишься', 'виделся', 'A',
-        '1st person plural reflexive: мы видимся.', ''
+        "Food", "intermediate", "text_input",
+        "Translate 'I would like tea with lemon' (Я хотел бы _____):",
+        "", "", "", "", "чай с лимоном",
+        "«С лимоном» uses the Instrumental case after preposition «с»."
     ],
 
-    # Writing
+    # Person
     [
-        'writing', 'Greetings & Basics', 'beginner', 'text_input',
-        'Translate formal greeting "Hello":',
-        '', '', '', '', 'здравствуйте | добрый день',
-        'Здравствуйте is the formal polite Russian greeting.', ''
+        "Person", "beginner", "mcq",
+        "Это мой старший _____ (брат).",
+        "сестра", "брат", "мама", "подруга", "B",
+        "«Мой старший» is masculine singular, matching «брат»."
     ],
     [
-        'writing', 'Greetings & Basics', 'beginner', 'text_input',
-        'Translate "Thank you very much":',
-        '', '', '', '', 'спасибо большое | большое спасибо',
-        '«Спасибо большое» expresses heartfelt thanks.', ''
+        "Person", "beginner", "mcq",
+        "Где работает твоя _____ (мама)?",
+        "папа", "брат", "мама", "друг", "C",
+        "«Твоя» is feminine singular possessive pronoun."
     ],
     [
-        'writing', 'Everyday Phrases', 'intermediate', 'text_input',
-        'Translate "Nice to meet you":',
-        '', '', '', '', 'приятно познакомиться | очень приятно',
-        '«Приятно познакомиться» is standard introduction etiquette.', ''
-    ],
-
-    # Listening
-    [
-        'listening', 'Conversational Russian', 'beginner', 'audio_mcq',
-        'Listen to the phrase: What is the speaker ordering?',
-        'Кофе с молоком', 'Черный чай', 'Апельсиновый сок', 'Минеральную воду', 'A',
-        'The speaker asked: «Один кофе с молоком, пожалуйста».', 'sample_coffee.mp3'
+        "Person", "intermediate", "mcq",
+        "Мы часто _____ (видеться) с друзьями по выходным.",
+        "видимся", "видятся", "видишься", "виделся", "A",
+        "1st person plural reflexive: мы видимся."
     ],
 
-    # Speaking
+    # General Questions
     [
-        'speaking', 'Phonetics & Intonation', 'beginner', 'voice_input',
-        'Record voice reading: «Доброе утро!»',
-        '', '', '', '', 'доброе утро',
-        'Clear stress on ДО-брое УТ-ро.', ''
-    ]
+        "General Questions", "beginner", "mcq",
+        "Where do you live? — Я живу в _____ (Москва).",
+        "Москве", "Москву", "Москвой", "Москвы", "A",
+        "Location with «в» takes Prepositional case: Москва -> в Москве."
+    ],
+    [
+        "General Questions", "beginner", "text_input",
+        "Translate formal greeting 'Hello':",
+        "", "", "", "", "здравствуйте | добрый день",
+        "«Здравствуйте» is the formal polite Russian greeting."
+    ],
+    [
+        "General Questions", "intermediate", "text_input",
+        "Translate 'Nice to meet you':",
+        "", "", "", "", "приятно познакомиться | очень приятно",
+        "«Приятно познакомиться» is standard introduction etiquette."
+    ],
 ]
 
 for row in sample_rows:
     ws.append(row)
 
-wb.save('sample_data/russian_unlocked_questions.xlsx')
+wb.save("sample_data/russian_unlocked_questions.xlsx")
 wb.close()
-print('Successfully generated sample Excel bank at sample_data/russian_unlocked_questions.xlsx')
+print("Successfully generated sample Grammar Excel bank at sample_data/russian_unlocked_questions.xlsx")
