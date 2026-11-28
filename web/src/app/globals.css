@@ -1,0 +1,57 @@
+@import "tailwindcss";
+
+:root {
+  --bg: #f7f5f0;
+  --surface: #ffffff;
+  --surface-muted: #f0eee8;
+  --ink: #14171a;
+  --ink-muted: #5b6470;
+  --border: #e0dcd4;
+  --cobalt: #1e40af;
+  --cobalt-hover: #1d3a9e;
+  --cobalt-soft: #ebf1fe;
+  --green: #166534;
+  --green-soft: #dcfce7;
+  --red: #b91c1c;
+  --red-soft: #fee2e2;
+  --amber: #b45309;
+  --amber-soft: #fef3c7;
+}
+
+.dark {
+  --bg: #0e1116;
+  --surface: #161b22;
+  --surface-muted: #1f2630;
+  --ink: #f3f4f6;
+  --ink-muted: #9ca3af;
+  --border: #2a323d;
+  --cobalt: #3b82f6;
+  --cobalt-hover: #2563eb;
+  --cobalt-soft: rgba(59, 130, 246, 0.16);
+  --green: #4ade80;
+  --green-soft: rgba(74, 222, 128, 0.14);
+  --red: #f87171;
+  --red-soft: rgba(248, 113, 113, 0.14);
+  --amber: #fbbf24;
+  --amber-soft: rgba(251, 191, 36, 0.14);
+}
+
+@theme inline {
+  --color-bg: var(--bg);
+  --color-surface: var(--surface);
+  --color-surface-muted: var(--surface-muted);
+  --color-ink: var(--ink);
+  --color-ink-muted: var(--ink-muted);
+  --color-border: var(--border);
+  --color-cobalt: var(--cobalt);
+  --color-cobalt-soft: var(--cobalt-soft);
+  --font-sans: var(--font-plus-jakarta), ui-sans-serif, system-ui, sans-serif;
+  --font-serif: var(--font-instrument-serif), ui-serif, Georgia, serif;
+}
+
+body {
+  background-color: var(--bg);
+  color: var(--ink);
+  font-family: var(--font-sans);
+  transition: background-color 0.2s ease, color 0.2s ease;
+}

@@ -18,7 +18,6 @@ from handlers import (
     quiz_router
 )
 
-# Configure structured logging
 logging.basicConfig(
     level=logging.INFO,
     format="%(asctime)s [%(levelname)s] %(name)s: %(message)s",
@@ -32,34 +31,58 @@ async def set_bot_commands(bot: Bot) -> None:
     commands = [
         BotCommand(command="start", description="Start bot & show main menu"),
         BotCommand(command="profile", description="View your learning progress & statistics"),
+        BotCommand(command="weblogin", description="Get a 6-digit code to sync with the website"),
         BotCommand(command="admin", description="Admin control panel (admins only)")
     ]
     await bot.set_my_commands(commands, scope=BotCommandScopeDefault())
 
 
+async def run_web_api_isolated() -> None:
+    """
+    Runs the local FastAPI server in an isolated background task.
+    Any failure here is logged and contained so the Telegram bot continues running unaffected.
+    """
+    try:
+        import uvicorn
+        from api.server import app
+
+        config = uvicorn.Config(
+            app=app,
+            host=settings.web_api_host,
+            port=settings.web_api_port,
+            log_level="warning",
+            access_log=False
+        )
+        server = uvicorn.Server(config)
+        logger.info(
+            f"Local Web API listening on http://{settings.web_api_host}:{settings.web_api_port}"
+        )
+        await server.serve()
+    except asyncio.CancelledError:
+        logger.info("Local Web API stopped.")
+    except Exception as exc:
+        logger.error(
+            f"Local Web API encountered an error ({exc}). Telegram bot remains fully operational."
+        )
+
+
 async def main() -> None:
     logger.info("Initializing Russian Unlocked Bot...")
 
-    # 1. Initialize SQLite Database & tables
     await init_db()
     logger.info("Database initialized with WAL mode.")
 
-    # 2. Check Bot Token
     if not settings.bot_token or settings.bot_token == "YOUR_BOT_TOKEN_HERE":
         logger.warning(
             "BOT_TOKEN is not configured! Please provide a valid token in the .env file before polling."
         )
 
-    # 3. Create Bot and Dispatcher
     bot = Bot(token=settings.bot_token, default=DefaultBotProperties(parse_mode=ParseMode.HTML))
     dp = Dispatcher(storage=MemoryStorage())
 
-    # 4. Register Global Middlewares
     dp.update.middleware(ThrottlingMiddleware(cooldown=0.3))
     dp.update.middleware(DbSessionMiddleware(session_pool=async_session_factory))
 
-    # 5. Register Routers
-    # Specific handlers first, general quiz and fallback handlers last
     dp.include_router(start_router)
     dp.include_router(coming_soon_router)
     dp.include_router(profile_router)
@@ -68,17 +91,28 @@ async def main() -> None:
 
     logger.info("Routers and middlewares registered successfully.")
 
-    # 6. Set commands menu
     try:
         await set_bot_commands(bot)
     except Exception as e:
         logger.warning(f"Could not set bot commands: {e}")
 
-    # 7. Start Long Polling
+    # Launch Web API in an isolated background task if enabled
+    web_task = None
+    if settings.enable_web_api:
+        web_task = asyncio.create_task(run_web_api_isolated())
+    else:
+        logger.info("Local Web API is disabled (ENABLE_WEB_API=false). Bot-only mode active.")
+
     logger.info("Russian Unlocked Bot is ready and listening for events...")
     try:
         await dp.start_polling(bot, allowed_updates=dp.resolve_used_update_types())
     finally:
+        if web_task and not web_task.done():
+            web_task.cancel()
+            try:
+                await web_task
+            except asyncio.CancelledError:
+                pass
         await bot.session.close()
 
 

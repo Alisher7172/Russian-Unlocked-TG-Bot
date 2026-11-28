@@ -12,6 +12,7 @@ from aiogram.exceptions import TelegramForbiddenError, TelegramRetryAfter, Teleg
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from config.settings import settings
+from api.server import is_web_api_enabled, set_web_api_enabled
 from database import crud
 from middlewares.admin_check import AdminCheckMiddleware
 from keyboards.admin_kb import (
@@ -70,6 +71,15 @@ async def handle_admin_dashboard_callback(callback: CallbackQuery, session: Asyn
         text=_format_dashboard_text(stats),
         reply_markup=get_admin_dashboard_keyboard()
     )
+
+
+@admin_router.callback_query(F.data == "admin:toggle_web")
+async def handle_toggle_web_api(callback: CallbackQuery):
+    new_state = not is_web_api_enabled()
+    set_web_api_enabled(new_state)
+    label = "ON (Web & Mini App active)" if new_state else "OFF (Web & Mini App paused)"
+    await callback.answer(f"🌐 Web Page API turned {label}", show_alert=True)
+    await callback.message.edit_reply_markup(reply_markup=get_admin_dashboard_keyboard())
 
 
 @admin_router.callback_query(F.data == "admin:stats")

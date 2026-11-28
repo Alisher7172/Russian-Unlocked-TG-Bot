@@ -26,6 +26,22 @@ class Settings(BaseSettings):
         description="Maximum accepted size in MB for uploaded Excel files"
     )
 
+    # Local Web API & Telegram Mini App settings
+    enable_web_api: bool = Field(
+        default=True,
+        description="Enable or disable the local FastAPI server for the web frontend"
+    )
+    web_api_host: str = Field(default="127.0.0.1", description="Local bind host for FastAPI")
+    web_api_port: int = Field(default=8000, description="Local port for FastAPI")
+    web_app_url: str = Field(
+        default="",
+        description="Deployed Vercel HTTPS URL for Telegram Mini App button"
+    )
+    allowed_web_origins: str = Field(
+        default="*",
+        description="Comma-separated CORS origins or * for Vercel + localhost"
+    )
+
     @field_validator("admin_ids", mode="before")
     @classmethod
     def parse_admin_ids(cls, v: Any) -> List[int]:

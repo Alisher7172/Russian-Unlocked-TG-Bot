@@ -1,4 +1,4 @@
-from aiogram.types import ReplyKeyboardMarkup, KeyboardButton, InlineKeyboardMarkup, InlineKeyboardButton
+from aiogram.types import ReplyKeyboardMarkup, KeyboardButton, InlineKeyboardMarkup, InlineKeyboardButton, WebAppInfo
 from config.settings import settings
 
 
@@ -6,12 +6,14 @@ def get_main_menu_keyboard(user_id: int) -> ReplyKeyboardMarkup:
     """
     Constructs the persistent main menu keyboard.
     Grammar is active; Speaking, Writing, Reading, Listening, and Books are Coming Soon.
-    Includes Admin Panel button if the user is in ADMIN_IDS.
+    Includes Web App button (when WEB_APP_URL is set) and Admin Panel button for admins.
     """
+    row1 = [KeyboardButton(text="📘 Grammar")]
+    if settings.web_app_url and settings.web_app_url.startswith("https://"):
+        row1.append(KeyboardButton(text="🌐 Open Web App", web_app=WebAppInfo(url=settings.web_app_url)))
+
     keyboard = [
-        [
-            KeyboardButton(text="📘 Grammar")
-        ],
+        row1,
         [
             KeyboardButton(text="🗣️ Speaking (Coming Soon)"),
             KeyboardButton(text="✍️ Writing (Coming Soon)")

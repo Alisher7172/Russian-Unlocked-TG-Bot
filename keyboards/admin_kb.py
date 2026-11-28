@@ -1,8 +1,10 @@
 from aiogram.types import InlineKeyboardMarkup, InlineKeyboardButton
+from api.server import is_web_api_enabled
 
 
 def get_admin_dashboard_keyboard() -> InlineKeyboardMarkup:
     """Main administrative navigation panel."""
+    web_status = "🟢 ON" if is_web_api_enabled() else "🔴 OFF"
     return InlineKeyboardMarkup(
         inline_keyboard=[
             [
@@ -10,6 +12,9 @@ def get_admin_dashboard_keyboard() -> InlineKeyboardMarkup:
             ],
             [
                 InlineKeyboardButton(text="📢 Broadcast Message", callback_data="admin:broadcast")
+            ],
+            [
+                InlineKeyboardButton(text=f"🌐 Web Page API: {web_status}", callback_data="admin:toggle_web")
             ],
             [
                 InlineKeyboardButton(text="📥 Upload Questions (.xlsx)", callback_data="admin:upload_info")
