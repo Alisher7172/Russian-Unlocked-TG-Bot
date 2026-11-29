@@ -144,3 +144,17 @@ class UserAnswer(Base):
 
     quiz_result: Mapped["QuizResult"] = relationship("QuizResult", back_populates="user_answers")
     question: Mapped[Optional["Question"]] = relationship("Question", back_populates="answers")
+
+
+class WebVisit(Base):
+    """Tracks page visits on the Web App and Telegram Mini App."""
+    __tablename__ = "web_visits"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    visitor_id: Mapped[str] = mapped_column(String(64), index=True)
+    user_id: Mapped[Optional[int]] = mapped_column(
+        BigInteger, ForeignKey("users.telegram_id", ondelete="SET NULL"), nullable=True, index=True
+    )
+    path: Mapped[str] = mapped_column(String(128), default="/")
+    source: Mapped[str] = mapped_column(String(32), default="web")
+    visited_at: Mapped[datetime] = mapped_column(DateTime, default=utc_now, index=True)

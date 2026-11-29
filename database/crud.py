@@ -1,10 +1,10 @@
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from typing import List, Optional, Tuple, Dict, Any
 from sqlalchemy import select, func, and_, desc, delete
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 from database.models import (
-    User, Topic, Question, QuizResult, UserAnswer, UserSolvedQuestion
+    User, Topic, Question, QuizResult, UserAnswer, UserSolvedQuestion, WebVisit
 )
 
 
@@ -405,6 +405,115 @@ async def get_admin_overview_stats(session: AsyncSession) -> Dict[str, Any]:
         "total_topics": total_topics,
         "total_quizzes": total_quizzes,
         "category_questions": breakdown
+    }
+
+
+async def record_web_visit(
+    session: AsyncSession,
+    visitor_id: str,
+    path: str = "/",
+    source: str = "web",
+    user_id: Optional[int] = None
+) -> None:
+    visit = WebVisit(
+        visitor_id=visitor_id[:64],
+        user_id=user_id,
+        path=path[:128],
+        source=source[:32],
+        visited_at=datetime.now(timezone.utc)
+    )
+    session.add(visit)
+    await session.commit()
+
+
+async def get_admin_web_analytics(session: AsyncSession) -> Dict[str, Any]:
+    overview = await get_admin_overview_stats(session)
+
+    now = datetime.now(timezone.utc)
+    start_of_today = now.replace(hour=0, minute=0, second=0, microsecond=0)
+    seven_days_ago = start_of_today - timedelta(days=6)
+
+    total_visits = (await session.execute(select(func.count(WebVisit.id)))).scalar() or 0
+    unique_visitors = (
+        await session.execute(select(func.count(func.distinct(WebVisit.visitor_id))))
+    ).scalar() or 0
+
+    visits_today = (
+        await session.execute(
+            select(func.count(WebVisit.id)).where(WebVisit.visited_at >= start_of_today)
+        )
+    ).scalar() or 0
+    unique_today = (
+        await session.execute(
+            select(func.count(func.distinct(WebVisit.visitor_id))).where(
+                WebVisit.visited_at >= start_of_today
+            )
+        )
+    ).scalar() or 0
+
+    visits_7d = (
+        await session.execute(
+            select(func.count(WebVisit.id)).where(WebVisit.visited_at >= seven_days_ago)
+        )
+    ).scalar() or 0
+
+    active_users_7d = (
+        await session.execute(
+            select(func.count(User.telegram_id)).where(User.last_active_at >= seven_days_ago)
+        )
+    ).scalar() or 0
+
+    avg_accuracy = (
+        await session.execute(select(func.avg(QuizResult.accuracy_rate)))
+    ).scalar() or 0.0
+
+    # Source breakdown (web vs mini_app)
+    src_rows = (
+        await session.execute(
+            select(WebVisit.source, func.count(WebVisit.id)).group_by(WebVisit.source)
+        )
+    ).all()
+    source_breakdown = {"web": 0, "mini_app": 0}
+    for src, cnt in src_rows:
+        source_breakdown[src] = cnt
+
+    # Daily visits for the last 7 days
+    recent_visits = (
+        await session.execute(
+            select(WebVisit.visited_at, WebVisit.visitor_id).where(
+                WebVisit.visited_at >= seven_days_ago
+            )
+        )
+    ).all()
+
+    daily_map: Dict[str, Dict[str, Any]] = {}
+    for offset in range(7):
+        day_dt = (seven_days_ago + timedelta(days=offset)).strftime("%Y-%m-%d")
+        daily_map[day_dt] = {"date": day_dt, "total": 0, "visitors": set()}
+
+    for visited_at, v_id in recent_visits:
+        if visited_at:
+            day_key = visited_at.strftime("%Y-%m-%d")
+            if day_key in daily_map:
+                daily_map[day_key]["total"] += 1
+                daily_map[day_key]["visitors"].add(v_id)
+
+    daily_visits = [
+        {"date": d["date"], "total": d["total"], "unique": len(d["visitors"])}
+        for d in daily_map.values()
+    ]
+
+    return {
+        **overview,
+        "active_users_7d": active_users_7d,
+        "avg_quiz_accuracy": round(float(avg_accuracy), 1),
+        "total_visits": total_visits,
+        "unique_visitors": unique_visitors,
+        "visits_today": visits_today,
+        "unique_today": unique_today,
+        "visits_7d": visits_7d,
+        "source_breakdown": source_breakdown,
+        "daily_visits": daily_visits,
     }
 
 

@@ -1,4 +1,5 @@
 import {
+  AdminAnalyticsResponse,
   AnswerResponse,
   OverviewResponse,
   ProfileStats,
@@ -177,6 +178,78 @@ export async function resetSolvedQuestions(
     {
       method: "POST",
       body: JSON.stringify({ difficulty: difficulty ?? null, topic_id: topicId ?? null }),
+    },
+    token
+  );
+}
+
+export async function fetchMe(token: string): Promise<TelegramUser> {
+  return request("/api/auth/me", { method: "GET" }, token);
+}
+
+export async function recordVisit(
+  payload: { visitor_id: string; path: string; source: "web" | "mini_app" },
+  token?: string | null
+): Promise<void> {
+  try {
+    await request(
+      "/api/analytics/visit",
+      {
+        method: "POST",
+        body: JSON.stringify(payload),
+      },
+      token
+    );
+  } catch {
+    // Non-blocking analytics
+  }
+}
+
+export async function fetchAdminAnalytics(token: string): Promise<AdminAnalyticsResponse> {
+  return request("/api/admin/analytics", { method: "GET" }, token);
+}
+
+export async function toggleAdminWebApi(token: string): Promise<{ web_enabled: boolean }> {
+  return request("/api/admin/toggle-web", { method: "POST" }, token);
+}
+
+export async function uploadAdminExcel(
+  token: string,
+  file: File
+): Promise<{ added: number; updated: number; skipped: number; errors: string[] }> {
+  const formData = new FormData();
+  formData.append("file", file);
+
+  const res = await fetch(`${BASE_URL}/api/admin/upload-excel`, {
+    method: "POST",
+    headers: {
+      Authorization: `Bearer ${token}`,
+    },
+    body: formData,
+  });
+
+  if (!res.ok) {
+    let detail = `Upload failed (${res.status})`;
+    try {
+      const body = await res.json();
+      if (body?.detail) detail = body.detail;
+    } catch {
+      // ignore
+    }
+    throw new ApiError(detail, res.status);
+  }
+  return res.json();
+}
+
+export async function sendAdminBroadcast(
+  token: string,
+  message: string
+): Promise<{ sent: number; failed: number; total: number }> {
+  return request(
+    "/api/admin/broadcast",
+    {
+      method: "POST",
+      body: JSON.stringify({ message }),
     },
     token
   );

@@ -1,5 +1,5 @@
 from .connection import engine, async_session_factory, get_db_session, init_db
-from .models import Base, User, Topic, Question, QuizResult, UserAnswer, UserSolvedQuestion
+from .models import Base, User, Topic, Question, QuizResult, UserAnswer, UserSolvedQuestion, WebVisit
 from . import crud
 
 __all__ = [
@@ -14,5 +14,6 @@ __all__ = [
     "QuizResult",
     "UserAnswer",
     "UserSolvedQuestion",
+    "WebVisit",
     "crud"
 ]

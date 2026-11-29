@@ -2,6 +2,32 @@ export interface TelegramUser {
   telegram_id: number;
   username?: string | null;
   full_name?: string | null;
+  is_admin?: boolean;
+}
+
+export interface AdminAnalyticsResponse {
+  total_users: number;
+  active_users_7d: number;
+  total_questions: number;
+  total_topics: number;
+  total_quizzes: number;
+  avg_quiz_accuracy: number;
+  category_questions: Record<string, number>;
+  total_visits: number;
+  unique_visitors: number;
+  visits_today: number;
+  unique_today: number;
+  visits_7d: number;
+  source_breakdown: {
+    web: number;
+    mini_app: number;
+  };
+  daily_visits: {
+    date: string;
+    total: number;
+    unique: number;
+  }[];
+  web_enabled: boolean;
 }
 
 export interface GrammarCategory {

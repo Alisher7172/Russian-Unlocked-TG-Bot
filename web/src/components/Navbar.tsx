@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import { BookOpen, Moon, Sun, User, Sparkles, LogOut, ExternalLink } from "lucide-react";
+import { BookOpen, Moon, Sun, User, Sparkles, LogOut, ExternalLink, ShieldCheck } from "lucide-react";
 import { useApp } from "@/context/AppContext";
 
 export function Navbar() {
@@ -63,6 +63,19 @@ export function Navbar() {
               >
                 My Profile
               </Link>
+              {user?.is_admin && (
+                <Link
+                  href="/admin"
+                  className={`inline-flex items-center gap-1 text-sm font-semibold transition-colors ${
+                    pathname === "/admin"
+                      ? "text-[var(--cobalt)]"
+                      : "text-[var(--ink-muted)] hover:text-[var(--ink)]"
+                  }`}
+                >
+                  <ShieldCheck className="h-4 w-4" />
+                  Admin
+                </Link>
+              )}
             </nav>
 
             {/* Dark / Light Mode Toggle */}
@@ -152,6 +165,19 @@ export function Navbar() {
           <Sparkles className="h-4 w-4" />
           <span>Soon</span>
         </Link>
+        {user?.is_admin && (
+          <Link
+            href="/admin"
+            className={`flex items-center gap-1.5 rounded-xl px-3 py-1.5 text-xs font-semibold transition ${
+              pathname === "/admin"
+                ? "bg-[var(--cobalt-soft)] text-[var(--cobalt)]"
+                : "text-[var(--ink-muted)]"
+            }`}
+          >
+            <ShieldCheck className="h-4 w-4" />
+            <span>Admin</span>
+          </Link>
+        )}
       </nav>
     </>
   );

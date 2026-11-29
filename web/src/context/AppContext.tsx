@@ -1,7 +1,8 @@
 "use client";
 
 import React, { createContext, useCallback, useContext, useEffect, useState } from "react";
-import { authWithBotCode, authWithTelegram, checkHealth } from "@/lib/api";
+import { usePathname } from "next/navigation";
+import { authWithBotCode, authWithTelegram, checkHealth, fetchMe, recordVisit } from "@/lib/api";
 import { TelegramUser } from "@/lib/types";
 
 type Theme = "light" | "dark";
@@ -45,8 +46,25 @@ const TOKEN_KEY = "ru_unlocked_token";
 const USER_KEY = "ru_unlocked_user";
 const THEME_KEY = "ru_unlocked_theme";
 const GUEST_SOLVED_KEY = "ru_unlocked_guest_solved";
+const VISITOR_ID_KEY = "ru_unlocked_visitor_id";
+
+function getOrCreateVisitorId(): string {
+  try {
+    const existing = localStorage.getItem(VISITOR_ID_KEY);
+    if (existing) return existing;
+    const created =
+      typeof crypto !== "undefined" && crypto.randomUUID
+        ? crypto.randomUUID()
+        : `v_${Date.now()}_${Math.random().toString(36).slice(2, 10)}`;
+    localStorage.setItem(VISITOR_ID_KEY, created);
+    return created;
+  } catch {
+    return "anon_visitor";
+  }
+}
 
 export function AppProvider({ children }: { children: React.ReactNode }) {
+  const pathname = usePathname();
   const [theme, setTheme] = useState<Theme>("light");
   const [token, setToken] = useState<string | null>(null);
   const [user, setUser] = useState<TelegramUser | null>(null);
@@ -134,6 +152,14 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         if (savedToken && savedUser) {
           setToken(savedToken);
           setUser(JSON.parse(savedUser));
+          fetchMe(savedToken)
+            .then((freshUser) => {
+              setUser(freshUser);
+              localStorage.setItem(USER_KEY, JSON.stringify(freshUser));
+            })
+            .catch(() => {
+              // Keep cached user if offline
+            });
         }
       } catch {
         // ignore
@@ -142,6 +168,14 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
 
     refreshHealth();
   }, [applyTheme, refreshHealth]);
+
+  // Track page visits for Admin Analytics
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    const visitorId = getOrCreateVisitorId();
+    const source: "web" | "mini_app" = window.Telegram?.WebApp?.initData ? "mini_app" : "web";
+    recordVisit({ visitor_id: visitorId, path: pathname || "/", source }, token);
+  }, [pathname, token]);
 
   const loginWithCode = useCallback(async (code: string) => {
     const res = await authWithBotCode(code);

@@ -1,5 +1,7 @@
-from typing import List, Optional, Dict, Any
-from fastapi import FastAPI, Header, HTTPException, Request, Depends
+import asyncio
+import logging
+from typing import List, Optional
+from fastapi import FastAPI, Header, HTTPException, Request, Depends, UploadFile, File
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field
@@ -8,6 +10,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from config.settings import settings
 from database import crud
 from database.connection import async_session_factory
+from services.excel_parser import parse_and_import_excel, ExcelParsingError
 from services.quiz_engine import evaluate_mcq_answer
 from services.text_evaluator import evaluate_free_text_answer
 from api.auth import (
@@ -16,6 +19,8 @@ from api.auth import (
     create_session_token,
     verify_session_token
 )
+
+logger = logging.getLogger(__name__)
 
 # Runtime toggle so Admin can turn the Web API on/off live without stopping the Telegram Bot
 _web_api_enabled: bool = settings.enable_web_api
@@ -30,7 +35,7 @@ def set_web_api_enabled(enabled: bool) -> None:
     _web_api_enabled = enabled
 
 
-app = FastAPI(title="Russian Unlocked Local API", version="1.0.0")
+app = FastAPI(title="Russian Unlocked Local API", version="1.1.0")
 
 origins = [o.strip() for o in settings.allowed_web_origins.split(",") if o.strip()] or ["*"]
 app.add_middleware(
@@ -44,7 +49,10 @@ app.add_middleware(
 
 @app.middleware("http")
 async def web_toggle_guard(request: Request, call_next):
-    if not _web_api_enabled and request.url.path != "/api/health" and request.method != "OPTIONS":
+    path = request.url.path
+    # Allow health, auth, and admin routes (admin routes still enforce require_admin_id)
+    exempt = path == "/api/health" or path.startswith("/api/auth/") or path.startswith("/api/admin/")
+    if not _web_api_enabled and not exempt and request.method != "OPTIONS":
         return JSONResponse(
             status_code=503,
             content={"detail": "Web access is currently paused by the administrator."}
@@ -71,6 +79,12 @@ def require_user_id(authorization: Optional[str] = Header(default=None)) -> int:
     return uid
 
 
+def require_admin_id(user_id: int = Depends(require_user_id)) -> int:
+    if user_id not in settings.admin_ids:
+        raise HTTPException(status_code=403, detail="Administrator access required.")
+    return user_id
+
+
 # ---------------------------------------------------------
 # Request Schemas
 # ---------------------------------------------------------
@@ -81,6 +95,16 @@ class TelegramAuthRequest(BaseModel):
 
 class CodeAuthRequest(BaseModel):
     code: str = Field(..., min_length=4, max_length=12)
+
+
+class VisitRequest(BaseModel):
+    visitor_id: str = Field(..., min_length=4, max_length=64)
+    path: str = Field(default="/", max_length=128)
+    source: str = Field(default="web", max_length=32)
+
+
+class BroadcastRequest(BaseModel):
+    message: str = Field(..., min_length=1, max_length=4000)
 
 
 class StartQuizRequest(BaseModel):
@@ -122,7 +146,7 @@ class ResetSolvedRequest(BaseModel):
 
 
 # ---------------------------------------------------------
-# Endpoints
+# Health & Auth Endpoints
 # ---------------------------------------------------------
 
 @app.get("/api/health")
@@ -155,7 +179,8 @@ async def auth_telegram_miniapp(
         "user": {
             "telegram_id": user.telegram_id,
             "username": user.username,
-            "full_name": user.full_name
+            "full_name": user.full_name,
+            "is_admin": user.telegram_id in settings.admin_ids
         }
     }
 
@@ -177,10 +202,50 @@ async def auth_via_bot_code(
         "user": {
             "telegram_id": user.telegram_id,
             "username": user.username,
-            "full_name": user.full_name
+            "full_name": user.full_name,
+            "is_admin": user.telegram_id in settings.admin_ids
         }
     }
 
+
+@app.get("/api/auth/me")
+async def auth_me(
+    user_id: int = Depends(require_user_id),
+    session: AsyncSession = Depends(get_db)
+):
+    user = await crud.get_or_create_user(session, user_id)
+    return {
+        "telegram_id": user.telegram_id,
+        "username": user.username,
+        "full_name": user.full_name,
+        "is_admin": user.telegram_id in settings.admin_ids
+    }
+
+
+# ---------------------------------------------------------
+# Visitor Analytics Endpoint
+# ---------------------------------------------------------
+
+@app.post("/api/analytics/visit")
+async def record_visit_endpoint(
+    body: VisitRequest,
+    user_id: Optional[int] = Depends(get_optional_user_id),
+    session: AsyncSession = Depends(get_db)
+):
+    clean_source = "mini_app" if body.source == "mini_app" else "web"
+    await crud.record_web_visit(
+        session=session,
+        visitor_id=body.visitor_id,
+        path=body.path,
+        source=clean_source,
+        user_id=user_id
+    )
+    return {"recorded": True}
+
+
+# ---------------------------------------------------------
+# Grammar & Quiz Endpoints
+# ---------------------------------------------------------
 
 @app.get("/api/grammar/overview")
 async def grammar_overview(
@@ -222,7 +287,6 @@ async def start_grammar_quiz(
             exclude_solved=not body.include_solved
         )
     else:
-        # Guest mode: fetch pool and optionally filter out locally-solved IDs
         pool = await crud.get_questions_for_quiz(
             session=session,
             user_id=-1,
@@ -358,3 +422,90 @@ async def reset_solved_endpoint(
         topic_id=body.topic_id
     )
     return {"cleared": cleared}
+
+
+# ---------------------------------------------------------
+# Admin Endpoints (RBAC Protected via ADMIN_IDS)
+# ---------------------------------------------------------
+
+@app.get("/api/admin/analytics")
+async def admin_analytics_endpoint(
+    admin_id: int = Depends(require_admin_id),
+    session: AsyncSession = Depends(get_db)
+):
+    analytics = await crud.get_admin_web_analytics(session)
+    return {
+        **analytics,
+        "web_enabled": _web_api_enabled
+    }
+
+
+@app.post("/api/admin/toggle-web")
+async def admin_toggle_web_endpoint(
+    admin_id: int = Depends(require_admin_id)
+):
+    new_state = not _web_api_enabled
+    set_web_api_enabled(new_state)
+    return {"web_enabled": new_state}
+
+
+@app.post("/api/admin/upload-excel")
+async def admin_upload_excel_endpoint(
+    file: UploadFile = File(...),
+    admin_id: int = Depends(require_admin_id),
+    session: AsyncSession = Depends(get_db)
+):
+    filename = (file.filename or "").lower()
+    if not (filename.endswith(".xlsx") or filename.endswith(".xls")):
+        raise HTTPException(status_code=400, detail="Please upload a valid .xlsx Excel file.")
+
+    file_bytes = await file.read()
+    try:
+        result = await parse_and_import_excel(
+            session=session,
+            file_bytes=file_bytes,
+            max_mb=settings.max_excel_file_size_mb
+        )
+        return result
+    except ExcelParsingError as pe:
+        raise HTTPException(status_code=400, detail=str(pe))
+
+
+@app.post("/api/admin/broadcast")
+async def admin_broadcast_endpoint(
+    body: BroadcastRequest,
+    admin_id: int = Depends(require_admin_id),
+    session: AsyncSession = Depends(get_db)
+):
+    from aiogram import Bot
+    from aiogram.exceptions import TelegramForbiddenError, TelegramRetryAfter, TelegramBadRequest
+
+    user_ids = await crud.get_all_user_ids(session)
+    if not user_ids:
+        return {"sent": 0, "failed": 0, "total": 0}
+
+    bot = Bot(token=settings.bot_token)
+    sent = 0
+    failed = 0
+    try:
+        for uid in user_ids:
+            try:
+                await bot.send_message(chat_id=uid, text=body.message)
+                sent += 1
+            except TelegramRetryAfter as retry_err:
+                await asyncio.sleep(retry_err.retry_after)
+                try:
+                    await bot.send_message(chat_id=uid, text=body.message)
+                    sent += 1
+                except Exception:
+                    failed += 1
+            except (TelegramForbiddenError, TelegramBadRequest):
+                failed += 1
+            except Exception as e:
+                logger.warning(f"Web broadcast error for user {uid}: {e}")
+                failed += 1
+            await asyncio.sleep(0.05)
+    finally:
+        await bot.session.close()
+
+    return {"sent": sent, "failed": failed, "total": len(user_ids)}
